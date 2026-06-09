@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Upload, Download, Scissors, ScanEye, RotateCcw, Check, FolderPlus, Trash2, Package } from 'lucide-react';
+import { Upload, Scissors, ScanEye, RotateCcw, Check, FolderPlus, Trash2, Package } from 'lucide-react';
 import JSZip from 'jszip';
 import { fileToDataUrl, createIconItemsFromFiles, cn } from '@/utils';
 import { splitSprite, autoDetectGrid } from '@/services/spriteSplitter';
@@ -25,7 +25,7 @@ export default function Splitter() {
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [saved, setSaved] = useState(false);
 
-  const { projects, addIcons, addIconsToProject } = useAppStore();
+  const { projects, addIcons } = useAppStore();
 
   const handleFile = useCallback(async (file: File) => {
     if (!file.type.startsWith('image/')) return;
@@ -123,8 +123,7 @@ export default function Splitter() {
 
     const newIcons = await createIconItemsFromFiles(files);
     try {
-      await addIcons(newIcons);
-      addIconsToProject(selectedProjectId, newIcons.map((i) => i.id));
+      await addIcons(newIcons, selectedProjectId);
       setSaved(true);
       setTimeout(() => {
         setSaved(false);

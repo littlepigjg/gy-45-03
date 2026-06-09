@@ -17,6 +17,9 @@ import {
   AlertCircle,
   RefreshCw,
   AlertTriangle,
+  Undo2,
+  Redo2,
+  GripVertical,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAppStore } from '@/store/useAppStore';
@@ -30,6 +33,8 @@ export default function Library() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [editingIconId, setEditingIconId] = useState<string | null>(null);
+  const [editingIconName, setEditingIconName] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [showNewProject, setShowNewProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
@@ -40,6 +45,8 @@ export default function Library() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadStats, setLoadStats] = useState<{ total: number; loaded: number; failed: number } | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [draggedIconId, setDraggedIconId] = useState<string | null>(null);
 
   const {
     projects,
@@ -49,17 +56,44 @@ export default function Library() {
     deleteProject,
     renameProject,
     addIcons,
-    addIconsToProject,
     removeIconFromProject,
     getIconsInProject,
     setGeneratorIcons,
     updateSpriteConfig,
+    canUndo,
+    canRedo,
+    undoLabel,
+    redoLabel,
+    undo,
+    redo,
+    reorderIcons,
+    renameIcon,
+    getHistoryStats,
   } = useAppStore();
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) || null,
     [projects, activeProjectId]
   );
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+      const modifier = isMac ? e.metaKey : e.ctrlKey;
+      if (!modifier) return;
+
+      if (e.key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+      } else if ((e.key === 'z' && e.shiftKey) || (e.key === 'y')) {
+        e.preventDefault();
+        redo();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [undo, redo]);
 
   const loadIcons = useCallback(async () => {
     if (!activeProjectId) {
@@ -130,8 +164,7 @@ export default function Library() {
     const newIcons = await createIconItemsFromFiles(files);
     if (newIcons.length === 0) return;
     try {
-      await addIcons(newIcons);
-      addIconsToProject(activeProjectId, newIcons.map((i) => i.id));
+      await addIcons(newIcons, activeProjectId);
       setProjectIcons((prev) => [...prev, ...newIcons]);
       setLoadStats((prev) => prev ? {
         total: prev.total + newIcons.length,
@@ -140,7 +173,7 @@ export default function Library() {
       } : null);
       setLoadError(null);
     } catch {
-      /* toast already shown in store */
+      // toast already shown in store
     }
   };
 
@@ -161,6 +194,22 @@ export default function Library() {
       renameProject(editingId, editingName.trim());
     }
     setEditingId(null);
+  };
+
+  const startIconRename = (icon: IconItem) => {
+    setEditingIconId(icon.id);
+    setEditingIconName(icon.name);
+    setContextMenu(null);
+  };
+
+  const confirmIconRename = () => {
+    if (editingIconId && editingIconName.trim()) {
+      renameIcon(editingIconId, editingIconName.trim());
+      setProjectIcons((prev) =>
+        prev.map((i) => (i.id === editingIconId ? { ...i, name: editingIconName.trim() } : i))
+      );
+    }
+    setEditingIconId(null);
   };
 
   const toggleSelect = (id: string) => {
@@ -223,6 +272,63 @@ export default function Library() {
     } : null);
     setContextMenu(null);
   };
+
+  const handleDragStart = (e: React.DragEvent, iconId: string) => {
+    setDraggedIconId(iconId);
+    e.dataTransfer.effectAllowed = 'move';
+  };
+
+  const handleDragOver = (e: React.DragEvent, index: number) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    setDragOverIndex(index);
+  };
+
+  const handleDragLeave = () => {
+    setDragOverIndex(null);
+  };
+
+  const handleDrop = (e: React.DragEvent, dropIndex: number) => {
+    e.preventDefault();
+    if (!draggedIconId || !activeProjectId) {
+      setDraggedIconId(null);
+      setDragOverIndex(null);
+      return;
+    }
+
+    const currentOrder = activeProject?.iconIds || [];
+    const fromIndex = currentOrder.indexOf(draggedIconId);
+    if (fromIndex === -1) {
+      setDraggedIconId(null);
+      setDragOverIndex(null);
+      return;
+    }
+
+    const newOrder = [...currentOrder];
+    const [removed] = newOrder.splice(fromIndex, 1);
+    const adjustedIndex = dropIndex > fromIndex ? dropIndex - 1 : dropIndex;
+    newOrder.splice(adjustedIndex, 0, removed);
+
+    reorderIcons(activeProjectId, newOrder);
+
+    const fromDisplayIndex = projectIcons.findIndex((i) => i.id === draggedIconId);
+    if (fromDisplayIndex !== -1) {
+      const newDisplayIcons = [...projectIcons];
+      const [moved] = newDisplayIcons.splice(fromDisplayIndex, 1);
+      newDisplayIcons.splice(adjustedIndex, 0, moved);
+      setProjectIcons(newDisplayIcons);
+    }
+
+    setDraggedIconId(null);
+    setDragOverIndex(null);
+  };
+
+  const handleDragEnd = () => {
+    setDraggedIconId(null);
+    setDragOverIndex(null);
+  };
+
+  const historyStats = getHistoryStats();
 
   const renderContentArea = () => {
     if (isLoading) {
@@ -297,48 +403,90 @@ export default function Library() {
 
     return (
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-3">
-        {filteredIcons.map((icon) => (
+        {filteredIcons.map((icon, index) => (
           <div
             key={icon.id}
+            draggable
+            onDragStart={(e) => handleDragStart(e, icon.id)}
+            onDragOver={(e) => handleDragOver(e, index)}
+            onDragLeave={handleDragLeave}
+            onDrop={(e) => handleDrop(e, index)}
+            onDragEnd={handleDragEnd}
             onContextMenu={(e) => handleIconContext(e, icon)}
             onClick={() => toggleSelect(icon.id)}
             className={cn(
               'group relative bg-ink-800/50 border rounded-lg overflow-hidden cursor-pointer transition-all',
               selectedIconIds.has(icon.id)
                 ? 'border-neon-cyan ring-1 ring-neon-cyan/50 shadow-glow-cyan'
-                : 'border-ink-600 hover:border-ink-500'
+                : 'border-ink-600 hover:border-ink-500',
+              dragOverIndex === index && draggedIconId !== icon.id && 'border-neon-cyan/60 ring-2 ring-neon-cyan/30 scale-[1.02]',
+              draggedIconId === icon.id && 'opacity-40'
             )}
           >
-            {selectedIconIds.has(icon.id) && (
-              <div className="absolute top-2 left-2 z-10 w-5 h-5 rounded bg-neon-cyan flex items-center justify-center">
-                <Check className="w-3 h-3 text-ink-950" />
+            <div className="absolute top-2 left-2 z-10 flex gap-1">
+              {selectedIconIds.has(icon.id) && (
+                <div className="w-5 h-5 rounded bg-neon-cyan flex items-center justify-center">
+                  <Check className="w-3 h-3 text-ink-950" />
+                </div>
+              )}
+            </div>
+            <div className="absolute top-2 right-2 z-10 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+              <button
+                draggable={false}
+                onClick={(e) => { e.stopPropagation(); startIconRename(icon); }}
+                className="w-5 h-5 rounded bg-ink-900/80 hover:bg-neon-cyan/80 transition-all flex items-center justify-center"
+                title="重命名"
+              >
+                <Pencil className="w-3 h-3 text-white" />
+              </button>
+              <button
+                draggable={false}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (confirm(`删除图标 "${icon.name}"?`)) {
+                    handleRemoveSingle(icon.id);
+                  }
+                }}
+                className="w-5 h-5 rounded bg-ink-900/80 hover:bg-rose-600 transition-all flex items-center justify-center"
+                title="删除"
+              >
+                <X className="w-3 h-3 text-white" />
+              </button>
+            </div>
+            <div className="absolute bottom-8 left-2 z-10 w-5 h-5 rounded bg-ink-900/60 opacity-0 group-hover:opacity-100 hover:bg-ink-700 transition-all flex items-center justify-center cursor-grab active:cursor-grabbing">
+              <GripVertical className="w-3 h-3 text-slate-400" />
+            </div>
+            <div className="aspect-square checkerboard p-3 flex items-center justify-center">
+              {editingIconId === icon.id ? (
+                <input
+                  autoFocus
+                  value={editingIconName}
+                  onChange={(e) => setEditingIconName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') confirmIconRename();
+                    if (e.key === 'Escape') setEditingIconId(null);
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  onBlur={confirmIconRename}
+                  className="w-full text-xs text-center input !py-1 !px-2"
+                />
+              ) : (
+                <img
+                  src={icon.dataUrl}
+                  alt={icon.name}
+                  className="max-w-full max-h-full object-contain pointer-events-none"
+                  draggable={false}
+                />
+              )}
+            </div>
+            {editingIconId !== icon.id && (
+              <div className="px-2.5 py-2 bg-ink-900/50 border-t border-ink-700/30">
+                <div className="text-[11px] text-slate-300 truncate font-mono">{icon.name}</div>
+                <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                  {icon.width}×{icon.height}
+                </div>
               </div>
             )}
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                if (confirm(`删除图标 "${icon.name}"?`)) {
-                  handleRemoveSingle(icon.id);
-                }
-              }}
-              className="absolute top-2 right-2 z-10 w-5 h-5 rounded bg-ink-900/80 opacity-0 group-hover:opacity-100 hover:bg-rose-600 transition-all flex items-center justify-center"
-            >
-              <X className="w-3 h-3 text-white" />
-            </button>
-            <div className="aspect-square checkerboard p-3 flex items-center justify-center">
-              <img
-                src={icon.dataUrl}
-                alt={icon.name}
-                className="max-w-full max-h-full object-contain pointer-events-none"
-                draggable={false}
-              />
-            </div>
-            <div className="px-2.5 py-2 bg-ink-900/50 border-t border-ink-700/30">
-              <div className="text-[11px] text-slate-300 truncate font-mono">{icon.name}</div>
-              <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                {icon.width}×{icon.height}
-              </div>
-            </div>
           </div>
         ))}
       </div>
@@ -355,6 +503,33 @@ export default function Library() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            onClick={undo}
+            disabled={!canUndo}
+            title={undoLabel ? `撤销: ${undoLabel} (Ctrl+Z)` : '撤销 (Ctrl+Z)'}
+            className={cn(
+              'btn !px-3 !py-1.5 text-xs flex items-center gap-1.5',
+              canUndo ? 'btn-secondary' : 'btn-ghost opacity-50 cursor-not-allowed'
+            )}
+          >
+            <Undo2 className="w-4 h-4" />
+            撤销
+          </button>
+          <button
+            onClick={redo}
+            disabled={!canRedo}
+            title={redoLabel ? `重做: ${redoLabel} (Ctrl+Shift+Z)` : '重做 (Ctrl+Shift+Z)'}
+            className={cn(
+              'btn !px-3 !py-1.5 text-xs flex items-center gap-1.5',
+              canRedo ? 'btn-secondary' : 'btn-ghost opacity-50 cursor-not-allowed'
+            )}
+          >
+            <Redo2 className="w-4 h-4" />
+            重做
+          </button>
+          <span className="text-[10px] text-slate-600 font-mono px-1">
+            {historyStats.pastCount}/{historyStats.limit}
+          </span>
           {activeProject && projectIcons.length > 0 && (
             <button onClick={generateFromProject} className="btn btn-primary">
               <Grid3X3 className="w-4 h-4" />
@@ -593,6 +768,13 @@ export default function Library() {
           className="fixed z-50 card py-1 min-w-[160px] shadow-xl"
           style={{ left: contextMenu.x, top: contextMenu.y }}
         >
+          <button
+            onClick={() => startIconRename(contextMenu.icon)}
+            className="w-full px-3 py-2 text-left text-xs text-slate-300 hover:bg-white/5 flex items-center gap-2"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            重命名
+          </button>
           <button
             onClick={() => {
               navigator.clipboard.writeText(contextMenu.icon.name);

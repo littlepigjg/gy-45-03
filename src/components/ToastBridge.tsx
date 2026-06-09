@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
 import { useToast } from '@/components/Toast';
-import { setStoreToastHandlers } from '@/store/useAppStore';
+import { setStoreToastHandlers, useAppStore } from '@/store/useAppStore';
 
 export default function ToastBridge() {
   const toast = useToast();
+  const initHistoryManager = useAppStore((s) => s.initHistoryManager);
 
   useEffect(() => {
     setStoreToastHandlers({
@@ -12,7 +13,8 @@ export default function ToastBridge() {
       showWarning: toast.showWarning,
       showInfo: toast.showInfo,
     });
-  }, [toast]);
+    initHistoryManager();
+  }, [toast, initHistoryManager]);
 
   return null;
 }
